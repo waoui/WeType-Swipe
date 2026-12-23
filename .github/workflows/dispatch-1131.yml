@@ -1,0 +1,18 @@
+name: Dispatch v1.13.1
+on:
+  push:
+    branches: [chore/dispatch-1.13.1-5b22c8d]
+    paths: [.github/workflows/dispatch-1131.yml]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/waoui/WeType-Swipe/commits/main --jq .sha)" = "5b22c8d79655990d8b174a930408f14dc0594f45"
+          gh workflow run release.yml -R waoui/WeType-Swipe --ref main -f version=1.13.1
