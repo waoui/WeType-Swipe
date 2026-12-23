@@ -3,6 +3,8 @@ package com.rww.wetypeswipe;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotSame;
 
+import android.content.SharedPreferences;
+import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.Test;
@@ -120,6 +122,71 @@ public final class ConfigCodecTest {
         assertEquals(Config.ACTION_NONE, c.actionForUp("1", true));
         c.upT9Texts[2] = "";
         assertEquals(Config.ACTION_NONE, c.actionForUp("2", true));
+    }
+
+    @Test public void coldStartPreservesNewlinesAcrossLayoutsAndDirections() {
+        Config c = new Config();
+        String multiline = "中😀%0A%0D%25\\n\r\n    \n";
+        String longText = new String(new char[999]).replace('\0', '字') + "\n";
+        c.qwertyTexts['m' - 'a'] = "\n";
+        c.upQwertyTexts[0] = multiline;
+        c.upQwertyActions[0] = Config.ACTION_INSERT_TEXT;
+        c.t9Texts[2] = longText;
+        c.t9Actions[2] = Config.ACTION_INSERT_TEXT;
+        c.upT9Texts[9] = "  \r";
+        c.upT9Actions[9] = Config.ACTION_INSERT_TEXT;
+        Map<String, Object> disk = new HashMap<>();
+        for (int round = 0; round < 2; round++) {
+            ConfigCodec.writeToPreferences(preferenceView(SharedPreferences.Editor.class, disk), c);
+            for (Object value : disk.values()) {
+                if (value instanceof String) {
+                    assertEquals(-1, ((String) value).indexOf('\n'));
+                    assertEquals(-1, ((String) value).indexOf('\r'));
+                }
+            }
+            c = ConfigCodec.fromPreferences(preferenceView(SharedPreferences.class, disk));
+            String backup = ConfigBackup.exportText(c);
+            assertEquals(true, backup.contains("qwerty_text_m=\\n\n"));
+            c = ConfigBackup.importText(backup);
+            assertEquals("\n", c.qwertyTexts['m' - 'a']);
+            assertEquals(multiline, c.upQwertyTexts[0]);
+            assertEquals(longText, c.t9Texts[2]);
+            assertEquals("  \r", c.upT9Texts[9]);
+        }
+    }
+
+    @Test public void legacyPrefixAndIntentionalIndentationStayLiteral() {
+        Map<String, Object> disk = new HashMap<>();
+        disk.put("qwerty_text_m", "wt1:%0A");
+        disk.put("up_t9_text_9", "\n    ");
+        disk.put("t9_text_2", "100%0D");
+        SharedPreferences prefs = preferenceView(SharedPreferences.class, disk);
+        Config legacy = ConfigCodec.fromPreferences(prefs);
+        assertEquals("wt1:%0A", legacy.qwertyTexts['m' - 'a']);
+        ConfigCodec.writeToPreferences(preferenceView(SharedPreferences.Editor.class, disk), legacy);
+        assertEquals("100%0D", disk.get("t9_text_2"));
+        Config restored = ConfigCodec.fromPreferences(prefs);
+        assertEquals("wt1:%0A", restored.qwertyTexts['m' - 'a']);
+        assertEquals("\n    ", restored.upT9Texts[9]);
+    }
+
+    // Exercise the real Android adapters in JVM tests without a device or Android runtime.
+    private static <T> T preferenceView(Class<T> type, Map<String, Object> disk) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "getAll": return new HashMap<>(disk);
+                        case "getString":
+                        case "getBoolean":
+                        case "getInt": return disk.getOrDefault(args[0], args[1]);
+                        case "putString":
+                        case "putBoolean":
+                        case "putInt":
+                            disk.put((String) args[0], args[1]);
+                            return proxy;
+                        default: throw new AssertionError(method.getName());
+                    }
+                }));
     }
 
     private static final class MapStore implements ConfigCodec.Reader, ConfigCodec.Writer {

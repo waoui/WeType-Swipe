@@ -13,7 +13,7 @@
 
 ## 下载
 
-**当前正式版：v1.13.0（versionCode 69）**
+**当前正式版：v1.13.1（versionCode 70）**
 
 从 [GitHub Releases](https://github.com/waoui/WeType-Swipe/releases/latest) 下载 APK、完整源码 ZIP 和 SHA256 校验文件。沿用 v1.12.0 的永久签名，支持直接覆盖安装。
 
@@ -72,6 +72,12 @@
 
 其他 26 键、所有上滑、九宫格默认不绑定。
 
+## v1.13.1 换行修复
+
+修复 [#108](https://github.com/waoui/WeType-Swipe/issues/108)。使用「输入指定内容」插入换行时，微信输入法进程重启后，行首不再多出 4 个空格。修复覆盖 26 键和九宫格的上滑、下滑。
+
+如果旧配置已经多出空格，请在内置设置里清空该键的自定义文本，重新输入所需内容，再点「保存并应用配置」。为了保留手动输入的缩进，升级时不会自动删除已有空格。
+
 ## v1.13.0 架构与界面更新
 
 - **唯一生效配置源**：微信输入法私有配置，内置页面直接编辑、保存；不再将完整配置镜像到独立模块 App。
@@ -81,7 +87,7 @@
 - **完整 TXT 备份**：统一在内置设置中导入导出当前实际配置，包含动作、标签、文本和手势参数；导入前校验格式并要求确认。
 - 不修改原有动作 ID 0–24、触摸动作实现、密码输入框保护和键帽方向绘制规则。
 
-详细更新：[v1.13.0 Release](https://github.com/waoui/WeType-Swipe/releases/tag/v1.13.0)、[CHANGELOG](CHANGELOG.md)。
+详细更新见 [v1.13.1 Release](https://github.com/waoui/WeType-Swipe/releases/tag/v1.13.1)、[CHANGELOG](CHANGELOG.md)。
 
 ## 兼容性及已知限制
 
