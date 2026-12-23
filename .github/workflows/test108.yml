@@ -1,0 +1,47 @@
+name: Issue 108 test APK
+on:
+  push:
+    branches: [codex/test-108-23f11a0]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 23f11a0cb8e079eaa20b98b3c230621bcd8b58ef
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon -PVERSION_NAME=1.13.1-test1 clean testDebugUnitTest lintRelease assembleRelease
+      - name: Sign and verify test APK
+        env:
+          STORE: ${{ secrets.SIGNING_KEY_BASE64 }}
+          PASS: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir out
+          apk=out/WeType_Swipe_LSPosed_v1.13.1-test1.apk
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/test108.jks"' EXIT
+          printf '%s' "$STORE" | base64 -d > "$RUNNER_TEMP/test108.jks"
+          "$signer" sign --ks "$RUNNER_TEMP/test108.jks" --ks-key-alias "$ALIAS" --ks-pass env:PASS --key-pass env:KEY --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$signer" verify --verbose --print-certs "$apk" | grep -F 'certificate SHA-256 digest: 1082df3bac441e9bd020ce640d66924de6c7dfb70836b262743e15777863c93a'
+          cd out
+          sha256sum *.apk | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WeType-Swipe-v1.13.1-test1
+          path: |
+            out/*.apk
+            out/SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
