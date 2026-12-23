@@ -19,12 +19,41 @@ final class ConfigCodec {
 
     private ConfigCodec() {}
 
+    // Only preferences pass through Android's XML serializer. Keep the shared
+    // Reader/Writer format literal for Intent snapshots and TXT backups.
+    private static final String TEXT_ESCAPES_V1 = "wetype_text_escapes_v1";
+    private static final String ESCAPED = "wt1:";
+
+    private static boolean isTextKey(String key) {
+        return key.startsWith(Config.KEY_QWERTY_TEXT_PREFIX)
+                || key.startsWith(Config.KEY_UP_QWERTY_TEXT_PREFIX)
+                || key.startsWith(Config.KEY_T9_TEXT_PREFIX)
+                || key.startsWith(Config.KEY_UP_T9_TEXT_PREFIX);
+    }
+
+    private static String encodeText(String value) {
+        if (!value.startsWith(ESCAPED) && value.indexOf('\n') < 0 && value.indexOf('\r') < 0) {
+            return value;
+        }
+        // A trailing LF can make FastXmlSerializer indent the closing tag.
+        return ESCAPED + value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A");
+    }
+
+    private static String decodeText(String value) {
+        if (!value.startsWith(ESCAPED)) return value;
+        return value.substring(ESCAPED.length())
+                .replace("%0D", "\r").replace("%0A", "\n").replace("%25", "%");
+    }
+
     static Config fromPreferences(SharedPreferences preferences) {
         // Do not apply the new preset to a legacy installation with any persisted state.
         if (preferences.getAll().isEmpty()) return RecommendedDefaults.create();
+        // Legacy text may itself start with the escape prefix.
+        boolean escaped = preferences.getBoolean(TEXT_ESCAPES_V1, false);
         return read(new Reader() {
             @Override public String getString(String key, String fallback) {
-                return preferences.getString(key, fallback);
+                String value = preferences.getString(key, fallback);
+                return escaped && isTextKey(key) && value != null ? decodeText(value) : value;
             }
             @Override public int getInt(String key, int fallback) {
                 return preferences.getInt(key, fallback);
@@ -36,8 +65,12 @@ final class ConfigCodec {
     }
 
     static void writeToPreferences(SharedPreferences.Editor editor, Config config) {
+        // The same editor rewrites every text field and its format marker atomically.
+        editor.putBoolean(TEXT_ESCAPES_V1, true);
         write(new Writer() {
-            @Override public void putString(String key, String value) { editor.putString(key, value); }
+            @Override public void putString(String key, String value) {
+                editor.putString(key, isTextKey(key) ? encodeText(value) : value);
+            }
             @Override public void putInt(String key, int value) { editor.putInt(key, value); }
             @Override public void putBoolean(String key, boolean value) { editor.putBoolean(key, value); }
         }, config);
