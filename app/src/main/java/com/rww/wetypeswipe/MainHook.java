@@ -82,7 +82,8 @@ public final class MainHook extends XposedModule {
     private final ConcurrentHashMap<Method, Boolean> nativeSingleKeyHookedMethods = new ConcurrentHashMap<>();
     private volatile boolean nativeSingleKeyHooksResolved;
     private volatile WeakReference<View> nativeSingleKeyActiveKeyboardRef = new WeakReference<>(null);
-    private final ConcurrentHashMap<Object, String> nativeSingleKeyLabelCache = new ConcurrentHashMap<>();
+    private final NativeKeyLabelCache nativeSingleKeyLabelCache =
+            new NativeKeyLabelCache(NATIVE_SINGLE_KEY_LABEL_CACHE_LIMIT);
     private volatile long nativeSingleKeyPaintSignature = Long.MIN_VALUE;
     private volatile int lastResolvedNightMode = Configuration.UI_MODE_NIGHT_UNDEFINED;
     private volatile int liveNightMode = Configuration.UI_MODE_NIGHT_UNDEFINED;
@@ -666,35 +667,38 @@ public final class MainHook extends XposedModule {
 
         // Native key models are reused when switching to number/symbol pages. Their layout id
         // still points at the original QWERTY position, so using that id alone leaks labels onto
-        // symbol keys. Resolve the currently visible key text and include it in the cache value.
-        KeyInfo visibleKey = keyResolver.visibleKeyFromButton(model);
-        if (visibleKey == null) {
-            nativeSingleKeyLabelCache.remove(model);
-            return;
-        }
-        String identity = (visibleKey.t9 ? "t9:" : "qwerty:") + visibleKey.key + '\u0000' + config.revision + '\u0000';
-        String cached = nativeSingleKeyLabelCache.get(model);
-        String labelPair;
-        if (cached == null || !cached.startsWith(identity)) {
+        // symbol keys. Cheaply read the visible main text to guard the cached key identity;
+        // only re-resolve the full key model when the text, config revision, or model changes.
+        Object keyData = reflector.invoke(model, "O");
+        Object mainValue = reflector.invoke(keyData, "getMainText");
+        String mainText = mainValue == null ? "" : String.valueOf(mainValue);
+        long revision = config.revision;
+        NativeKeyLabelCache.Entry cached = mainText.isEmpty()
+                ? null : nativeSingleKeyLabelCache.get(model, mainText, revision);
+        if (cached == null) {
+            KeyInfo visibleKey = keyResolver.visibleKeyFromButton(model);
+            if (visibleKey == null) {
+                nativeSingleKeyLabelCache.remove(model);
+                return;
+            }
             int downAction = config.actionFor(visibleKey.key, visibleKey.t9);
             int upAction = config.actionForUp(visibleKey.key, visibleKey.t9);
             String downLabel = downAction == Config.ACTION_NONE || downAction == Config.ACTION_DISABLE
                     ? "" : config.labelFor(visibleKey.key, visibleKey.t9, downAction);
             String upLabel = upAction == Config.ACTION_NONE || upAction == Config.ACTION_DISABLE
                     ? "" : config.labelFor(visibleKey.key, visibleKey.t9, upAction, true);
-            labelPair = downLabel + '\u0001' + upLabel;
-            if (nativeSingleKeyLabelCache.size() >= NATIVE_SINGLE_KEY_LABEL_CACHE_LIMIT) {
-                nativeSingleKeyLabelCache.clear();
+            if (mainText.isEmpty()) {
+                // Secondary-only key identities are rare; skip caching to stay exact.
+                if (downLabel.isEmpty() && upLabel.isEmpty()) return;
+                cached = new NativeKeyLabelCache.Entry("", revision, visibleKey, downLabel, upLabel);
+            } else {
+                cached = nativeSingleKeyLabelCache.put(
+                        model, mainText, revision, visibleKey, downLabel, upLabel);
             }
-            nativeSingleKeyLabelCache.put(model, identity + labelPair);
-        } else {
-            labelPair = cached.substring(identity.length());
         }
-        int separator = labelPair.indexOf('\u0001');
-        if (separator < 0) return;
-        String downLabel = labelPair.substring(0, separator);
-        String upLabel = labelPair.substring(separator + 1);
-        if (downLabel.isEmpty() && upLabel.isEmpty()) return;
+        if (cached == null || !cached.hasLabel()) return;
+        String downLabel = cached.downLabel;
+        String upLabel = cached.upLabel;
 
         ensureNativeSingleKeyPaint(keyboard, drawRect);
         float keyHeight = Math.max(1f, drawRect.height());
