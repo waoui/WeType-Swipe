@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Small cached reflection helper for obfuscated WeType members. */
 final class Reflector {
     private final ConcurrentHashMap<String, Method> methodCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Boolean> missingMethodCache = new ConcurrentHashMap<>();
 
     Object invoke(Object target, String name, Object... args) {
         if (target == null) return null;
@@ -21,10 +22,16 @@ final class Reflector {
                 else parameterTypes[i] = arg == null ? Object.class : arg.getClass();
             }
             String cacheKey = target.getClass().getName() + '#' + name + signature(parameterTypes);
+            if (missingMethodCache.containsKey(cacheKey)) return null;
             Method method = methodCache.get(cacheKey);
             if (method == null) {
                 method = findMethod(target.getClass(), name, parameterTypes);
-                if (method == null) return null;
+                if (method == null) {
+                    // Optional obfuscated methods may be absent on some WeType builds.
+                    // Cache the miss so hot draw paths do not rescan the class hierarchy every key/frame.
+                    missingMethodCache.putIfAbsent(cacheKey, Boolean.TRUE);
+                    return null;
+                }
                 Method previous = methodCache.putIfAbsent(cacheKey, method);
                 if (previous != null) method = previous;
             }
